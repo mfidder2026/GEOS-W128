@@ -64,11 +64,21 @@ static void __fastcall__ message(const char *text)
     PutString((char *)text, 190, X(24));
 }
 
+/* what comes from outside may hold control codes, which GEOS would obey, or
+   characters its fonts do not have */
+static void __fastcall__ clean(char *s)
+{
+    for (; *s; ++s)
+        if (*s < 0x20 || *s > 0x7e)
+            *s = '?';
+}
+
 static void __fastcall__ draw_row(unsigned char i)
 {
     char y = ROW0 + i * ROWH;
 
     fill(y - 8, y + 2, VALX, 623, 0);
+    clean(values[i]);
     PutString(values[i], y, X(VALX));
 }
 
@@ -77,7 +87,10 @@ static const char *__fastcall__ reason(unsigned char st)
 {
     if (st == WIC_NO_DEVICE)
         return "No answer: is the WiC64 on the userport?";
+    if (st == WIC_LOST)
+        return "The answer of the WiC64 got lost. Try again.";
     wic_call(WIC_GET_STATUS_MESSAGE, "", 0, rx, sizeof rx);
+    clean(rx);
     return rx[0] ? rx : "Error";
 }
 
@@ -122,8 +135,10 @@ static void connect_wifi(void)
                         "") == CANCEL)
         return;
     pass[0] = 0;
-    if (DlgBoxGetString(pass, 63, CBOLDON "WiFi password", "") == CANCEL)
+    if (DlgBoxGetString(pass, 63, CBOLDON "WiFi password", "") == CANCEL) {
+        memset(pass, 0, sizeof pass);
         return;
+    }
     /* <ssid> $01 <passphrase> $01 $01 */
     n = sprintf(payload, "%s\x01%s\x01\x01", ssid, pass);
     memset(pass, 0, sizeof pass);
@@ -149,6 +164,11 @@ static void set_zone(void)
                         "2 = GMT+1, 3 = GMT+2") == CANCEL)
         return;
     n = atoi(zone);
+    /* the firmware does not check it: beyond its table it takes any value */
+    if (zone[0] < '0' || zone[0] > '9' || n > 31) {
+        message("The time zone index is a number from 0 to 31.");
+        return;
+    }
     /* low digit first. Plain values, not ASCII digits: the firmware computes
        high * 10 + low from the raw bytes, whatever its documentation says */
     payload[0] = n % 10;
@@ -178,6 +198,7 @@ static void test_http(void)
     sprintf(line, "HTTP OK: %s", rx);
     if (strchr(line, '\n'))
         *strchr(line, '\n') = 0;
+    clean(line);
     message(line);
 }
 
@@ -206,6 +227,7 @@ static void test_tcp(void)
         rx[40] = 0;
         if (strchr(rx, '\r'))
             *strchr(rx, '\r') = 0;
+        clean(rx);
         sprintf(line, "TCP OK: %s", rx);
         message(line);
     } else {

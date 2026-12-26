@@ -9,7 +9,7 @@ and geos.d64 (c1541), using cc65/VICE/exomizer from the C64 tool folder.
 import argparse, os, re, shutil, subprocess, sys
 
 # the C64 tool folder; set C64TOOLS if yours is somewhere else
-TOOLS = os.environ.get("C64TOOLS", r"C:\Development\C64")
+TOOLS = os.path.abspath(os.environ.get("C64TOOLS", r"C:\Development\C64"))
 CA65 = os.path.join(TOOLS, "cc65", "bin", "ca65.exe")
 LD65 = os.path.join(TOOLS, "cc65", "bin", "ld65.exe")
 CL65 = os.path.join(TOOLS, "cc65", "bin", "cl65.exe")
@@ -56,6 +56,17 @@ def check_tools():
     if missing:
         sys.exit("missing tools (set C64TOOLS to your C64 tool folder):\n  "
                  + "\n  ".join(missing))
+
+
+def check_disks(a):
+    """The same for the GEOS disks in disks/, which are not in the repository."""
+    if a.base_only and a.format != "d64test":
+        return
+    missing = [p for p in (os.path.join("disks", f"geos_128_2_0_{s}.d64")
+                           for s in W128_SOURCES) if not os.path.exists(p)]
+    if missing:
+        sys.exit("missing GEOS 128 2.0 disks (or use --base-only with d64, "
+                 "d71, d81 or d64set):\n  " + "\n  ".join(missing))
 
 
 def linker_cfg(variant):
@@ -583,12 +594,14 @@ def main():
                     help="extra ca65 define, e.g. -D testAutostart=1")
     a = ap.parse_args()
     check_tools()
+    os.chdir(ROOT)              # build/ and the sources are relative to it
     v = a.variant
     if a.input is None:
         a.input = "u64input" if v == "u64" else "joydrv"
     if v == "bsw128":
         sys.exit("bsw128 is not supported by build.py; use the Makefile")
     if v == "w128":
+        check_disks(a)
         a.drive = W128_DRIVERS[a.format]
         if a.format == "d64set" and "w128key=1" not in a.defines:
             a.defines.append("w128key=1")   # real C128s: the 40/80 key decides

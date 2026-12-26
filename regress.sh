@@ -1,5 +1,11 @@
 variant=$1
 
+# only to show the differences; cmp decides, so that a missing hexdump (as in
+# Git for Windows) can't make two empty dumps look equal
+if ! command -v hexdump > /dev/null; then
+	hexdump() { od -v -A x -t x1 "${@: -1}"; }
+fi
+
 rm -rf build/compare
 mkdir -p build/compare
 
@@ -41,7 +47,7 @@ for file in kernal kernal2 reu0 reu1 reu2 reu3 reu4 reu5 reu6 reu7 reu8 reu9 reu
 	if [ -e build/compare/$file.bin ]; then
 		hexdump -v -C build/compare/$file.bin > build/compare/$file.txt
 		hexdump -v -C build/compare/${file}_reference.bin > build/compare/${file}_reference.txt
-		if diff build/compare/${file}_reference.txt build/compare/${file}.txt > /dev/null 2>&1; then
+		if cmp -s build/compare/${file}_reference.bin build/compare/${file}.bin; then
 			echo "$file: OK"
 		else
 			echo "$file: MISMATCH"

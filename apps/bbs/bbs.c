@@ -236,9 +236,9 @@ static void draw_main(void)
     unsigned char i, d = cfgDefault;
 
     inBook = 0;
-    /* 40 columns: the background buffer too, so menus can restore what they
-       cover (the terminal used it as its receive buffer) */
-    dispBufferOn = wide ? ST_WR_FORE : ST_WR_FORE | ST_WR_BACK;
+    /* the background buffer too, so menus can restore what they cover (the
+       terminal used it as its receive buffer) */
+    dispBufferOn = ST_WR_FORE | ST_WR_BACK;
     fill(0, 199, 0, 639, 0);
     fill(16, 198, 8, 631, 9);
     fill(20, 176, 16, 623, 0);

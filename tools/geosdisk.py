@@ -101,8 +101,10 @@ class Disk:
                 if not self.img[o + i * 32 + 2] & 0x07:
                     return o + i * 32 + 2
             if not self.img[o]:
-                n = next(x for x in range(self.spt(t))
-                         if self.is_free(self.dir_track, x))
+                n = next((x for x in range(self.spt(t))
+                          if self.is_free(self.dir_track, x)), None)
+                if n is None:
+                    sys.exit(f"{self.path}: directory full")
                 self.claim(self.dir_track, n)
                 self.img[o:o + 2] = bytes((self.dir_track, n))
                 p = self.off(self.dir_track, n)

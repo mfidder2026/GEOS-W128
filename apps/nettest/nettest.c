@@ -120,8 +120,10 @@ void main(void)
         R1 = sizeof rxbuf - 1;
         r = ultcall(sock, NetRead);
         n = R1;
-        if (ULT_ERR(r))
+        if (ULT_ERR(r)) {
+            n = 0;              /* R1 means nothing then */
             break;
+        }
     }
     ultcall(sock, NetClose);
 

@@ -12,6 +12,17 @@ It runs on both screens: 80 columns at 2 MHz on the VDC, or 40 columns on the VI
 
 ![The GEOS 128 deskTop in 80 columns, with WiC64, BBS and WiCTest on the boot disk](docs/images/desktop-80col.png)
 
+## What's new in 1.3.1
+
+A release with fixes only:
+- **WiCTest:** a key or a click now goes back to the deskTop, and your own time zone is put back.
+- **BBS:** when a transfer with the WiC64 gets lost, the terminal tries again instead of freezing, and it can still hang up. The status line shows the whole name of the BBS, the connection time is right on NTSC too, and closing a menu no longer leaves a grey patch.
+- **XMODEM:** reports disk errors, stops when a block stays damaged, keeps the last block when a download stops halfway, and works better with BBSes that have no CRC.
+- **WiC64:** refuses time zones that do not exist.
+- **Building:** `build.py`, `regress.sh` and the disk tools now give clear errors instead of crashing, hanging or reporting a false OK.
+
+WiC64 firmware 2.2.1 or later is recommended. Version 1.3.1 was tested in VICE, not yet on a real C128. Download it from the [releases](https://github.com/mfidder2026/GEOS-W128/releases).
+
 ## Screenshots
 
 | | |
@@ -25,7 +36,7 @@ It runs on both screens: 80 columns at 2 MHz on the VDC, or 40 columns on the VI
 
 *The same system in 40 columns, for a monitor on the C128's normal video output.*
 
-All screenshots were taken in VICE 3.9. GEOS-W128 has also run on a real Commodore 128D with a WiC64, in 80 columns.
+All screenshots were taken in VICE 3.9. An earlier version of GEOS-W128 has also run on a real Commodore 128D with a WiC64, in 80 columns.
 
 ## Features
 
@@ -49,6 +60,7 @@ A Telnet BBS client:
 - **Telnet:** negotiates echo, binary mode, terminal type and window size.
 - **Keyboard:** every key goes to the BBS as PETSCII, including colours and C= graphics. **F7** opens the session menu: hang up, XMODEM download, or back to deskTop.
 - **XMODEM:** downloads go to disk with CRC or checksum, in 128 or 1024 byte blocks, and may be larger than memory.
+- **Lost transfers:** when the WiC64 misses a handshake, the terminal tries again and says so on the status line. It gives up after five times in a row. WiC64 firmware 2.2.1 or later is recommended: older versions lose a handshake now and then, and versions before 2.1.1 can also lose the data that was on its way.
 - **Address book:** ten well known BBSes and six of your own, saved on disk.
 
 ### WiC64
@@ -67,6 +79,8 @@ Checks your WiC64 with 23 tests:
 - an error message;
 - the time zone;
 - a real TCP connection.
+
+Your own time zone is put back afterwards. A key or a click goes back to the deskTop.
 
 ## Getting started
 
@@ -107,7 +121,9 @@ Tested in VICE 3.9 with an emulated WiC64 and true drive emulation of the 1541, 
 
 All of this was tested in 40 and in 80 columns.
 
-On a real Commodore 128D with a WiC64, these work in 80 columns:
+The fixes in 1.3.1 were tested in VICE 3.10: WiCTest and BBS in 40 and 80 columns, the WiC64 application and XMODEM downloads in 80 columns. Version 1.3.1 has not run on a real C128 yet.
+
+On a real Commodore 128D with a WiC64, these worked in 80 columns with an earlier version:
 - the deskTop;
 - the WiC64 application;
 - BBS, connected to The Oasis BBS.

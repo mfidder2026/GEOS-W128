@@ -177,12 +177,19 @@ static unsigned char __fastcall__ next_choice(const char *list,
     return 1;
 }
 
+/* the text to start editing with: nothing if the value is not known */
+static const char *__fastcall__ known(const char *v)
+{
+    return strcmp(v, "-") == 0 || strcmp(v, "?") == 0 ||
+           strcmp(v, "n/a") == 0 ? "" : v;
+}
+
 static void __fastcall__ offline_change(unsigned char i)
 {
     const struct setting *s = &tab[i];
 
     if (s->flags & SF_STRING) {
-        strcpy(next, (s->flags & SF_SECRET) ? "" : values[i]);
+        strcpy(next, (s->flags & SF_SECRET) ? "" : known(values[i]));
         if (DlgBoxGetString(next, 31, CBOLDON "New value for:",
                             s->label) == CANCEL)
             return;
@@ -230,7 +237,20 @@ static void __fastcall__ change_row(unsigned char i)
         return;
     }
     if (s->flags & SF_STRING) {
-        strcpy(next, (s->flags & SF_SECRET) ? "" : values[i]);
+        next[0] = 0;
+        if (!(s->flags & SF_SECRET)) {
+            /* the screen has only the first 23 characters: get them all, or
+               OK would save it cut off */
+            settab_progress("Reading...", 0, 3);
+            rest_config_path(path, s->cat, s->item, NULL);
+            if (rest_call("GET", path) != REST_OK ||
+                (p = json_find("current")) == NULL) {
+                settab_message(first_error());
+                return;
+            }
+            json_value(p, next, 32);
+            settab_message("");
+        }
         if (DlgBoxGetString(next, 31, CBOLDON "New value for:",
                             s->label) == CANCEL)
             return;

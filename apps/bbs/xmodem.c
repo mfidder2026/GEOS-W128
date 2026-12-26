@@ -38,7 +38,7 @@ static char msg[42];
 
 /* the file being written */
 static char fName[16];
-static char sector[256];
+static char sector[256], dir[256];
 static unsigned char secFill;
 static struct tr_se firstTs, curTs, dirTs;
 static unsigned char dirOff, fileOpen;
@@ -64,7 +64,6 @@ static void show(void)
 /* the directory: is the name free, and where does it go? 0 = it can't */
 static unsigned char find_slot(void)
 {
-    static char dir[256];
     struct tr_se ts;
     unsigned char i, have = 0;
 
@@ -152,19 +151,21 @@ static unsigned char file_put(const char *p, unsigned n)
     return 1;
 }
 
-/* last block, directory entry, BAM */
-static void file_close(void)
+/* last block, directory entry, BAM; 0 = disk error */
+static unsigned char file_close(void)
 {
-    static char dir[256];
     char *e;
+    unsigned char ok;
 
     if (!fileOpen)
-        return;
+        return 1;
     fileOpen = 0;
     sector[0] = 0;
     sector[1] = secFill ? secFill - 1 : 255;
-    PutBlock(&curTs, sector);
-    if (!GetBlock(&dirTs, dir)) {
+    ok = !PutBlock(&curTs, sector);
+    if (GetBlock(&dirTs, dir)) {
+        ok = 0;
+    } else {
         e = dir + dirOff;
         memset(e, 0, 30);
         e[0] = 0x82;            /* PRG, closed */
@@ -173,14 +174,12 @@ static void file_close(void)
         memcpy(e + 3, fName, 16);
         e[28] = fileBlocks;
         e[29] = fileBlocks >> 8;
-        PutBlock(&dirTs, dir);
+        if (PutBlock(&dirTs, dir))
+            ok = 0;
     }
-    PutDirHead();
-}
-
-void xm_close(void)
-{
-    file_close();
+    if (PutDirHead())
+        ok = 0;
+    return ok;
 }
 
 /* the name, on the status row; 0 = nothing */
@@ -294,10 +293,33 @@ static unsigned char check_ok(void)
     return (unsigned char)xmBuf[3 + n] == sum;
 }
 
+static unsigned char write_held(void)
+{
+    unsigned char ok = file_put(xmHold, xmHeld);
+
+    xmHeld = 0;
+    return ok;
+}
+
+/* the last block was confirmed, so it belongs in the file, also when the
+   download stops halfway; 0 = disk error */
+static unsigned char save_all(void)
+{
+    unsigned char ok = write_held();
+
+    return file_close() && ok;
+}
+
+void xm_close(void)
+{
+    save_all();
+}
+
 static void finish(const char *text)
 {
     xmOn = 0;
-    file_close();
+    if (!save_all())
+        text = "DISK ERROR,";
     sprintf(msg, "%s %u BLOCKS", text, xmBlocks);
     tm_status(msg);
 }
@@ -315,21 +337,23 @@ void xm_stopkey(void)
     cancel("DOWNLOAD CANCELLED,");
 }
 
-static unsigned char write_held(void)
-{
-    unsigned char ok = file_put(xmHold, xmHeld);
-
-    xmHeld = 0;
-    return ok;
-}
-
 static void eot(void)
 {
     tm_txput(XM_ACK);
     while (xmHeld && xmHold[xmHeld - 1] == 0x1a)
         --xmHeld;
-    write_held();
-    finish("DOWNLOAD COMPLETE,");
+    finish(write_held() ? "DOWNLOAD COMPLETE," : "DISK ERROR,");
+}
+
+/* the block again, please; after 10 bad ones in a row it is over */
+static void nak(void)
+{
+    if (++xmTries >= 10) {
+        cancel("TOO MANY BAD BLOCKS,");
+        return;
+    }
+    tm_txput(XM_NAK);
+    timer();
 }
 
 /* from the session loop: a packet to handle, or time-outs */
@@ -343,8 +367,16 @@ void xm_tick(void)
             if (wait < 50)      /* in the middle of a block: 1 s */
                 return;
             xmSt = 0;
-            tm_txput(XM_NAK);
-            timer();
+            /* the first block, one byte short: a sender without CRC? */
+            if (xmCrc && !xmBlocks && xmGot == xmNeed - 1) {
+                xmCrc = 0;
+                if (check_ok()) {
+                    xmPkt = 1;  /* yes, handle it in the next call */
+                    return;
+                }
+                xmCrc = 1;
+            }
+            nak();
             return;
         }
         if (wait < 150)         /* waiting for a block: 3 s */
@@ -358,7 +390,7 @@ void xm_tick(void)
             timer();
             return;
         }
-        if (xmTries == 3)
+        if (xmTries >= 3)
             xmCrc = 0;
         ask();
         return;
@@ -375,7 +407,7 @@ void xm_tick(void)
         return;
     }
     if (((unsigned char)xmBuf[1] ^ (unsigned char)xmBuf[2]) != 0xff || !check_ok()) {
-        tm_txput(XM_NAK);
+        nak();
         return;
     }
     a = xmBuf[1];
@@ -394,6 +426,6 @@ void xm_tick(void)
     } else if ((unsigned char)(a + 1) == xmExp) {
         tm_txput(XM_ACK);       /* the last one again: only confirm */
     } else {
-        tm_txput(XM_NAK);
+        nak();
     }
 }

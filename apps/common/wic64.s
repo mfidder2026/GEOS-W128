@@ -3,7 +3,9 @@
 ; unsigned char __fastcall__ wic_exec(unsigned char command);
 ;   r0 = data to send, r1 = its length
 ;   r2 = buffer for the answer, r3 = its size (the rest is dropped)
-;   returns the WiC64 status (0 = ok), WIC_NO_DEVICE ($FF) on a timeout;
+;   returns the WiC64 status (0 = ok), WIC_NO_DEVICE ($FF) when it does not
+;   take the request, WIC_LOST ($FE) when it took it but the answer did not
+;   come through completely;
 ;   r4 = number of bytes of the answer stored in the buffer
 ;
 ; Protocol: github.com/WiC64-Team/wic64-library, standard protocol "R".
@@ -18,6 +20,7 @@ r2	= $06
 r3	= $08
 r4	= $0a
 
+WIC_LOST = $fe
 config	= $ff00
 CIOIN	= $7e
 clkreg	= $d030
@@ -29,6 +32,13 @@ ICR	= $dd0d
 
 SEND_TIMEOUT = 2        ; about 2 seconds, for each byte sent
 ANSWER_TIMEOUT = 40     ; the WiC64 may be busy: connecting, DNS, HTTP
+; Once the answer has started the bytes follow at once, and the WiC64 itself
+; gives up after a second. Firmware before 2.2.1 now and then loses a
+; handshake here, so waiting any longer only freezes the machine.
+DATA_TIMEOUT = 3
+SETTLE = 4              ; x 1.3 ms between two requests, see below
+
+TCP_READ = $22          ; answered at once, data or not
 
 	.bss
 command:	.res 1
@@ -55,6 +65,17 @@ _wic_exec:
 	sta r4+1
 	lda #$ff
 	sta status
+
+	; Reading the last byte of an answer pulses PC2 once more. The WiC64
+	; must have seen that before PA2 goes high, or it takes the pulse for
+	; the start of a request.
+	ldx #0
+	ldy #SETTLE
+@settle:
+	dex
+	bne @settle
+	dey
+	bne @settle
 
 	lda ICR                 ; clear FLAG2
 	lda DDRA
@@ -100,18 +121,26 @@ _wic_exec:
 @bail:	jmp done
 
 @answer:
+	lda #WIC_LOST
+	sta status
 	lda #0
 	sta DDRB
 	lda PRA
 	and #%11111011          ; PA2 low: the WiC64 answers
 	sta PRA
 	lda #ANSWER_TIMEOUT
-	sta timeout
+	ldx command
+	cpx #TCP_READ
+	bne @4a
+	lda #DATA_TIMEOUT
+@4a:	sta timeout
 	jsr wait                ; it confirms the change of direction
-	bcs done
+	bcs @bail
+	lda #DATA_TIMEOUT
+	sta timeout
 	lda PRB                 ; our handshake: ready to receive
 	jsr get
-	bcs done
+	bcs @bail
 	pha                     ; the status, stored when it all worked
 	jsr get
 	bcs fail

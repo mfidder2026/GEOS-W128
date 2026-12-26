@@ -16,7 +16,11 @@
 #define TM_STAT   24
 #define TM_TXMAX  64
 #define ATTR      0x0800u
+#define VIC_CTRL1  (*(volatile unsigned char *)0xd011)
+#define VIC_RASTER (*(volatile unsigned char *)0xd012)
 #define RXSIZE    8192          /* the most the firmware sends at once */
+
+#define NET_TRIES 5             /* lost transfers in a row before giving up */
 
 #define KM_SHIFT  1
 #define KM_CBM    2
@@ -106,7 +110,10 @@ static unsigned char tmTx[TM_TXMAX];
 static unsigned char keyQ[8], keyHead, keyTail;
 static unsigned long tmRxN, tmTxN;
 static unsigned tmSecs;
-static unsigned char tmFr, tmFrLast, tmHold;
+static unsigned tmFr;
+static unsigned char tmFrLast, tmHz, tmNewSec, tmHold;
+static unsigned char netLost, netBusy, netFrame;
+static char statText[41];
 static unsigned char tnState, tnVerb, tnOpt, tnSbLen;
 static unsigned char tnSb[TN_SBMAX], tnHim[TN_OPTS], tnUs[TN_OPTS];
 /* $6000-$7FFF: free as long as nothing draws to the background buffer */
@@ -221,12 +228,14 @@ static void __fastcall__ stat_at(unsigned char col, const char *s)
     }
 }
 
+/* a text on the status row; the counters cover it from column 13 on */
 void tm_status(const char *text)
 {
+    strncpy(statText, text, 40);
     tmHold = 6;                 /* seconds before the counters come back */
     vdc_fill(rowTab[TM_STAT], 0xa0, tmCols);
     vdc_fill(rowTab[TM_STAT] + ATTR, rgbi[14] | (tmLower ? 0x80 : 0), tmCols);
-    stat_at(1, text);
+    stat_at(0, text);
 }
 
 static void stat_info(void)
@@ -258,6 +267,9 @@ static void __fastcall__ set_case(unsigned char lower)
     if (tmLower != lower) {
         tmLower = lower;
         vdc_case(lower, rowTab[TM_STAT] + tmCols);
+        stat_at(0, statText);   /* its letters are other codes now */
+        if (!tmHold && !tmMenu && !xmOn)
+            stat_info();
     }
 }
 
@@ -413,6 +425,53 @@ void tm_txput(unsigned char c)
         tmTx[tmTxLen++] = c;
 }
 
+/* count the seconds. Also called in a long burst: frames wraps after 5 s */
+static void tick(void)
+{
+    unsigned char now = frames; /* once: the interrupt changes it */
+
+    tmFr += (unsigned char)(now - tmFrLast);
+    tmFrLast = now;
+    while (tmFr >= tmHz) {
+        tmFr -= tmHz;
+        ++tmSecs;
+        tmNewSec = 1;
+    }
+}
+
+/* frames per second: only PAL has raster lines from 288 on */
+static unsigned char frame_rate(void)
+{
+    unsigned i;
+    unsigned char l;
+
+    for (i = 0; i < 2000; ++i)
+        if (VIC_CTRL1 & 0x80) {
+            l = VIC_RASTER;
+            if (l >= 0x20 && (VIC_CTRL1 & 0x80))
+                return 50;
+        }
+    return 60;
+}
+
+/* why the session ended, for the main screen */
+static const char *__fastcall__ why(const char *other)
+{
+    return netLost >= NET_TRIES ? "The WiC64 does not answer" : other;
+}
+
+/* the WiC64 did not answer; 1 = try again, 0 = too often now */
+static unsigned char net_lost(void)
+{
+    if (++netLost >= NET_TRIES)
+        return 0;
+    if (!tmMenu && !xmOn) {
+        sprintf(line, "WIC64 DOES NOT ANSWER, RETRY %u", netLost);
+        tm_status(line);
+    }
+    return 1;
+}
+
 static unsigned char flush(void)
 {
     static char sent[TM_TXMAX];
@@ -421,8 +480,12 @@ static unsigned char flush(void)
     memcpy(sent, tmTx, n);
     tmTxLen = 0;
     tmTxN += n;
-    st = wic_call(WIC_TCP_WRITE, sent, n, line, 2);
-    return st == WIC_OK;
+    netBusy = 1;                /* an answer may follow */
+    while ((st = wic_call(WIC_TCP_WRITE, sent, n, line, 2)) == WIC_NO_DEVICE)
+        if (!net_lost())
+            return 0;
+    /* only the answer got lost: it was sent, so don't send it twice */
+    return st == WIC_OK || (st == WIC_LOST && net_lost());
 }
 
 /* ------------------------------------------------------ Telnet -------- */
@@ -694,7 +757,11 @@ static void reset(void)
     tmRxN = tmTxN = 0;
     tmSecs = 0;
     tmFr = 0;
+    tmNewSec = 0;
+    tmHz = frame_rate();
     tmFrLast = frames;
+    netLost = 0;
+    netBusy = 1;
     tmLastKey = 0xff;
     keyHead = keyTail = 0;
     xmOn = 0;
@@ -752,12 +819,20 @@ static unsigned char poll_net(void)
     R3 = RXSIZE;
     st = wic_exec(WIC_TCP_READ);
     n = R4;
+    /* a lost transfer is not a lost connection. What came in of it is
+       dropped: from firmware 2.1.1 the next read brings all of it again */
+    if (st == WIC_NO_DEVICE || st == WIC_LOST)
+        return net_lost();
     if (st != WIC_OK)
         return 0;
+    netLost = 0;
+    netBusy = n != 0;
     for (i = 0; i < n; ++i) {
         c = rx[i];
-        if ((i & 0x7f) == 0x7f)
+        if ((i & 0x7f) == 0x7f) {
             kbd_poll();         /* no key gets lost in a long burst */
+            tick();
+        }
         if (xmOn) {
             if (!tnSeen || tn_byte(c))
                 xm_byte(c);
@@ -833,32 +908,32 @@ unsigned char term_run(void)
                 show_cursor();
             }
         }
-        if (frames != tmFrLast) {
-            tmFr += (unsigned char)(frames - tmFrLast);
-            tmFrLast = frames;
-            if (tmFr >= 50) {
-                tmFr -= 50;
-                ++tmSecs;
-                if (!tmMenu && !xmOn) {
-                    if (!tmHold)
-                        stat_info();
-                    else if (!--tmHold)
-                        stat_online();
-                }
+        tick();
+        if (tmNewSec) {
+            tmNewSec = 0;
+            if (!tmMenu && !xmOn) {
+                if (!tmHold)
+                    stat_info();
+                else if (!--tmHold)
+                    stat_online();
             }
         }
         if (xmOn)
             xm_tick();
         if (tmTxLen && !flush()) {
+            bbMessage = why("Connection lost");
             close_tcp();
-            bbMessage = "Connection lost";
             tm_status("CONNECTION CLOSED - PRESS RETURN");
             wait_return();
             break;
         }
+        /* while nothing comes in, ask once per frame */
+        if (!netBusy && frames == netFrame)
+            continue;
+        netFrame = frames;
         if (!poll_net()) {
+            bbMessage = why("Closed by the remote host");
             close_tcp();
-            bbMessage = "Closed by the remote host";
             tm_status("CONNECTION CLOSED - PRESS RETURN");
             wait_return();
             break;

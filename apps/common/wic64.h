@@ -30,6 +30,7 @@
 
 #define WIC_OK          0
 #define WIC_NO_DEVICE   0xff    /* no answer on the userport */
+#define WIC_LOST        0xfe    /* request taken, but the answer got lost */
 
 unsigned char __fastcall__ wic_exec(unsigned char command);
 
