@@ -131,7 +131,7 @@ werken daar niet, de rest wel.
 
 ## Bouwen
 
-Benodigd: cc65, VICE (`c1541`), exomizer (in `C:\Users\aegwh\OneDrive\dev\c64`)
+Benodigd: cc65, VICE (`c1541`), exomizer (in `C:\Development\C64`)
 en een GEOS 2.0-disk als `GEOS64.D64` in deze map (voor deskTop en Configure).
 
 ```bash

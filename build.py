@@ -8,7 +8,8 @@ and geos.d64 (c1541), using cc65/VICE/exomizer from the C64 tool folder.
 """
 import argparse, os, re, shutil, subprocess, sys
 
-TOOLS = os.environ.get("C64TOOLS", r"C:\Users\aegwh\OneDrive\dev\c64")
+# the C64 tool folder; set C64TOOLS if yours is somewhere else
+TOOLS = os.environ.get("C64TOOLS", r"C:\Development\C64")
 CA65 = os.path.join(TOOLS, "cc65", "bin", "ca65.exe")
 LD65 = os.path.join(TOOLS, "cc65", "bin", "ld65.exe")
 CL65 = os.path.join(TOOLS, "cc65", "bin", "cl65.exe")
@@ -46,6 +47,25 @@ def makefile_list(text, name, cond=None):
             continue
         i += 1
     return out
+
+
+def check_tools():
+    """Stop before the build, not halfway, if a tool is missing."""
+    missing = [t for t in (CA65, LD65, CL65, C1541, EXOMIZER)
+               if not os.path.exists(t)]
+    if missing:
+        sys.exit("missing tools (set C64TOOLS to your C64 tool folder):\n  "
+                 + "\n  ".join(missing))
+
+
+def linker_cfg(variant):
+    """kernal/kernal_<variant>.cfg. Git on Windows checks out a symlink as a
+    text file holding the name of its target: follow that."""
+    path = f"kernal/kernal_{variant}.cfg"
+    text = open(os.path.join(ROOT, path)).read().strip()
+    if re.fullmatch(r"[\w.-]+\.cfg", text):
+        path = f"kernal/{text}"
+    return path
 
 
 def run(cmd):
@@ -562,6 +582,7 @@ def main():
     ap.add_argument("-D", dest="defines", action="append", default=[],
                     help="extra ca65 define, e.g. -D testAutostart=1")
     a = ap.parse_args()
+    check_tools()
     v = a.variant
     if a.input is None:
         a.input = "u64input" if v == "u64" else "joydrv"
@@ -615,7 +636,7 @@ def main():
 
     objs = [assemble(s) for s in srcs]
     os.makedirs(os.path.join(bd, "kernal"), exist_ok=True)
-    run([LD65, "-C", f"kernal/kernal_{v}.cfg"] + objs +
+    run([LD65, "-C", linker_cfg(v)] + objs +
         ["-o", f"{bd}/kernal/kernal.bin", "-m", f"{bd}/kernal/kernal.map",
          "-Ln", f"{bd}/kernal/kernal.lab"])
 
